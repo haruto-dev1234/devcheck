@@ -1,4 +1,4 @@
-# HARU LAB DevCheck 0.1.0 β
+# HARU LAB DevCheck 0.2.0 β
 
 AIが「完成」と言った後に、手元のテスト結果を確かめる無料のローカルツールです。検証、失敗時の修正依頼、合格後の次作業を一画面で追えます。各依頼は人が確認します。
 
@@ -36,9 +36,24 @@ Windows は python3 を py -3 に置き換え、パスは / 区切りを推奨�
 
 本体は無料です。AIは任意で、各社の利用条件、プラン制限、APIのモデル別入力・出力トークン等の料金が別途適用されます。事前に契約と予算を確認してください。公式提携製品ではありません。
 
-- [Codex SDK / app-server / exec](https://developers.openai.com/blog/codex-as-a-platform) はそれぞれプログラム操作、承認・イベントを含む常駐連携、非対話実行向け。この版ではいずれも組み込まず対話CLIを採用。[OpenAI利用条件](https://openai.com/policies/terms-of-use/)・[API料金](https://openai.com/api/pricing/)
+- [Codex SDK / app-server / exec](https://developers.openai.com/blog/codex-as-a-platform) はそれぞれプログラム操作、承認・イベントを含む常駐連携、非対話実行向け。この版では対話CLIに加え、app-server を選択できます。[OpenAI利用条件](https://openai.com/policies/terms-of-use/)・[API料金](https://openai.com/api/pricing/)
 - [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) の非対話呼出しやサブスクOAuthの仲介は行いません。製品連携には対象のAPI認証等が必要です。[公式の認証条件](https://code.claude.com/docs/en/legal-and-compliance)・[API料金](https://platform.claude.com/docs/en/about-claude/pricing)
 
-## 初回リリースノート
+## Codex app-server を選ぶ場合（試験機能）
 
-0.1.0 β はソース配布。Git概要・複数チェック・承認式ループ・デモを収録。Linux / Python 3.12 で検証。ブラウザ描画、macOS、Windows、実AI連携は未検証。署名済みアプリ・全自動運転・課金管理は含みません。共同開発は CONTRIBUTING.md を参照してください。
+公式CLIで事前に認証し、利用料金とプロジェクトの設定を確認した方だけが利用できます。デモでは使用しません。既存の対話モードと同時には指定できません。
+
+    python3 devcheck.py ../myapp --check "注文のテスト" "python3 -m unittest discover -s tests" --codex-server /絶対パス/codex
+
+1. 「ループ開始」で手元の検証を実行。失敗時は修正、合格時は入力済みの次作業を提示します。「料金・送信に同意し起動」でその1件だけを依頼します。既存の認証とモデル設定を使用します。
+2. [公式 app-server](https://developers.openai.com/codex/app-server) を標準入出力で起動し、毎回新しい一時スレッドで作業します。履歴には実際のイベント種別と開始・終了を直近100件程度まで表示。コマンド終了は成功を意味しません。AIの本文・標準エラー出力は表示・保存しません。
+3. workspace-write、on-request、サンドボックス内のネットワーク無効を指定します。モデル通信やCLIの設定済み連携先・フックなどは別です。追加のコマンド実行・書き込み・権限要求は拒否して停止します。未対応の要求や1行1MiB超の応答でも中断します。必要な場合は自分で公式CLIを開いて判断してください。
+4. 正常終了し変更がある場合、対話モードを含む両方のCodex連携で再検証前に停止して確認を求めます。端末で git diff HEAD、git status と未追跡ファイルを点検してください。「差分を確認して再検証」で本人権限のコマンドを実行します。確認中の追加変更を検出した場合は中断します。
+5. 停止や時間切れには実行中のターンへ中断を要求し、プロセスを終了します。送信済みの情報・料金・編集は取り消せません。停止後も外部処理が続いていないか確認してください。
+
+## 0.2.0 β の変更
+
+app-server モード、作業イベント、再検証前の承認を追加。CLI連携は模擬プロセスで確認。実際の公式CLIとの互換性、認証、モデル通信、OSごとの隔離機能は未検証です。
+
+
+0.2.0 β はソース配布。Git概要・複数チェック・承認式ループ・デモを収録。Linux / Python 3.12 で検証。ブラウザ描画、macOS、Windows、実AI連携は未検証。署名済みアプリ・全自動運転・課金管理は含みません。共同開発は CONTRIBUTING.md を参照してください。

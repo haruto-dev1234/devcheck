@@ -1,4 +1,5 @@
 """HARU LAB DevCheck • Python 3.10+"""
+import codex_bridge
 import argparse, hashlib, http.server, json, os, re, secrets, shlex
 import shutil, signal, subprocess as sp, sys, tempfile, threading, time, webbrowser
 from pathlib import Path
@@ -110,13 +111,20 @@ class Session:
             if self.stop.is_set() or time.monotonic()>=deadline: raise InterruptedError
         def finish(msg):
             self.put(phase=msg)
+        def progress(label):
+            event="Codex • "+label
+            self.put(phase=event,history=(self.state["history"]+[event])[-100:])
         count=0
+        reviewed=None
         fixing=False
         active=""
         try:
             while True:
                 guard()
                 diff,before=snapshot(self.root)
+                if reviewed and reviewed!=before:
+                    return finish("承認後に変更あり • 中断")
+                reviewed=None
                 rows=self.blank()
                 self.put(diff=diff,rows=rows,result="未確認")
                 for i,(_,argv) in enumerate(self.checks):
@@ -160,14 +168,25 @@ class Session:
                     if (self.root/"value.py").is_symlink(): raise ValueError
                     (self.root/"value.py").write_text("value = 2\n"+("" if fixing else "double = value * 2\n"))
                     if not fixing: self.checks.append(("倍の値が4",[sys.executable,"-B","-c","from value import double; assert double==4"]))
+                elif self.mode=="server":
+                    codex_bridge.run_turn(self.codex,self.root,prompt,guard,progress)
                 elif self.mode=="codex":
                     code,_=execute([self.codex,"--sandbox","workspace-write","--ask-for-approval","on-request",prompt],self.root,self.stop,deadline,True)
                     if code: return finish(f"Codex 終了 {code} • 停止")
                 guard()
-                current=snapshot(self.root)[1]
+                changes,current=snapshot(self.root)
+                self.put(diff=changes)
                 if not current or current==after: return finish("変更を確認できず停止")
+                if self.mode in ("server","codex"):
+                    self.yes.clear()
+                    self.put(phase="再検証の承認待ち",ticket=secrets.token_hex(12),
+                             prompt="端末で git diff HEAD と未追跡ファイルを確認してください。変更されたコードを本人権限で実行します。")
+                    while not self.yes.wait(.1): guard()
+                    reviewed=current
+        except codex_bridge.BridgeError as e:
+            self.put(result="未確認",phase="Codex • "+str(e),diff=snapshot(self.root)[0])
         except InterruptedError:
-            self.put(result="未確認",phase="停止" if self.stop.is_set() else "時間上限")
+            self.put(result="未確認",phase="停止" if self.stop.is_set() else "時間上限",diff=snapshot(self.root)[0])
         except Exception as e:
             self.put(result="未確認",phase="実行不能 • "+type(e).__name__)
         finally:
@@ -215,9 +234,12 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("project",nargs="?")
     p.add_argument("--check",action="append",nargs=2,metavar=("CONDITION","COMMAND"))
-    p.add_argument("--codex")
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--codex")
+    modes.add_argument("--codex-server",metavar="CODEX")
     p.add_argument("--no-browser",action="store_true")
     a=p.parse_args()
+    a.codex=a.codex or a.codex_server
     if not GIT: p.error("Git が必要です")
     with tempfile.TemporaryDirectory(prefix="devcheck-") as tmp:
         if not a.project:
@@ -236,7 +258,7 @@ def main():
             if a.codex:
                 path=Path(a.codex)
                 if not path.is_absolute() or not path.is_file() or path.name not in ("codex","codex.exe") or root in path.resolve().parents: p.error("公式 codex の絶対パスを指定")
-            session=Session(root,checks,"codex" if a.codex else "manual",a.codex)
+            session=Session(root,checks,"server" if a.codex_server else "codex" if a.codex else "manual",a.codex)
         if git(session.root,"rev-parse","--show-prefix").strip(): p.error("Git ルートから起動")
         key=hashlib.sha256(os.path.normcase(str(session.root)).encode()).hexdigest()
         lock=Path(tempfile.gettempdir())/("devcheck-"+key+".lock")

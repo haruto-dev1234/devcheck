@@ -2,8 +2,8 @@
 import hashlib, re, subprocess, sys, zipfile
 from pathlib import Path
 
-version="0.1.0-beta"
-files=sorted("""devcheck.py ui.html README.md LICENSE CONTRIBUTING.md
+version="0.2.0-beta"
+files=sorted("""codex_bridge.py test_bridge.py devcheck.py ui.html README.md LICENSE CONTRIBUTING.md
 test_devcheck.py flow.mjs browser_test.py release.py .gitignore
 .github/ISSUE_TEMPLATE/report.md .github/pull_request_template.md""".split())
 
