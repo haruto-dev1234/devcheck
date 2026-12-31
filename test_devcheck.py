@@ -96,6 +96,15 @@ class Tests(unittest.TestCase):
         time.sleep(.3)
         self.s.action(dict(op="stop"))
         self.assertEqual(self.wait()["phase"],"停止")
+    def test_stop_before_modified_command(self):
+        self.s.checks=[("modify",[sys.executable,"-c","open('value.py','w').close()"]),
+                       ("blocked",[sys.executable,"-c","open('unexpected','w').close()"])]
+        self.start(op="check")
+        state=self.wait()
+        self.assertEqual(state["result"],"未確認")
+        self.assertIsNone(state["rows"][1]["code"])
+        self.assertFalse((self.s.root/"unexpected").exists())
+
     def test_mask(self):
         self.assertEqual(dc.excerpt(b'AssertionError: private value'),"AssertionError")
     def test_http(self):

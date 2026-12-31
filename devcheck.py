@@ -122,12 +122,19 @@ class Session:
             while True:
                 guard()
                 diff,before=snapshot(self.root)
+                if limit and not before:
+                    self.put(diff=diff,result="未確認")
+                    return finish("Git 状態不明 • 連携停止")
                 if reviewed and reviewed!=before:
                     return finish("承認後に変更あり • 中断")
                 reviewed=None
                 rows=self.blank()
                 self.put(diff=diff,rows=rows,result="未確認")
                 for i,(_,argv) in enumerate(self.checks):
+                    guard()
+                    if i and before and snapshot(self.root)[1]!=before:
+                        self.put(diff=snapshot(self.root)[0],result="未確認")
+                        return finish("検証中に変更あり • 次のコマンドを中止")
                     guard()
                     finish(f"検証 {i+1} / {len(rows)}")
                     code,log=execute(argv,self.root,self.stop,deadline)
@@ -235,10 +242,26 @@ def main():
     p.add_argument("project",nargs="?")
     p.add_argument("--check",action="append",nargs=2,metavar=("CONDITION","COMMAND"))
     modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--diagnose-codex", metavar="CODEX",
+                       help="隔離した一時ホームで初期接続のみ確認")
     modes.add_argument("--codex")
     modes.add_argument("--codex-server",metavar="CODEX")
     p.add_argument("--no-browser",action="store_true")
     a=p.parse_args()
+    if a.diagnose_codex:
+        path=Path(a.diagnose_codex)
+        if a.project or a.check or not path.is_absolute() or path.name not in ("codex","codex.exe"):
+            p.error("診断は公式 codex の絶対パスだけを指定してください")
+        if not path.is_file() or not os.access(path,os.X_OK):
+            p.error("CLI が見つからないか実行できません")
+        try:
+            codex_bridge.diagnose(str(path))
+        except codex_bridge.BridgeError as e:
+            p.error(str(e))
+        except Exception:
+            p.error("初期接続失敗 • CLI の版、実行権限と標準入出力を確認")
+        print("初期接続 OK • initialize 応答受信 / initialized 送信 • 認証・推論は未確認")
+        return
     a.codex=a.codex or a.codex_server
     if not GIT: p.error("Git が必要です")
     with tempfile.TemporaryDirectory(prefix="devcheck-") as tmp:

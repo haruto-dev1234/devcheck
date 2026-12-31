@@ -30,8 +30,18 @@ read("initialized")
 config = read("thread/start")
 assert config["ephemeral"] and config["sandbox"] == "workspace-write"
 assert config["approvalPolicy"] == "on-request" and "model" not in config
-write(id=2, result={"thread": {"id": "a"}})
+flag = Path("scenario").read_text()
+assert config["approvalsReviewer"] == "user"
+write(id=2, result={"thread": {"id": "a"}, "cwd": config["cwd"],
+    "approvalPolicy":"on-request", "approvalsReviewer":"auto_review" if flag=="reviewer" else "user",
+    "sandbox":{"type":"workspaceWrite","networkAccess":flag=="network",
+               "writableRoots":["/"] if flag=="roots" else []}})
+if flag in ("reviewer","network","roots"):
+    if sys.stdin.readline():
+        Path("unexpected").touch()
+    sys.exit()
 task = read("turn/start")
+assert task["approvalsReviewer"] == "user"
 assert task["threadId"] == "a" and "model" not in task
 assert task["sandboxPolicy"]["networkAccess"] is False
 assert task["approvalPolicy"] == "on-request"
@@ -135,6 +145,56 @@ class ServerFlow(unittest.TestCase):
         (self.project/"value.py").write_text("value=3")
         self.call("approve", ticket=state["ticket"])
         self.assertIn("中断", self.wait()["phase"])
+
+    def check_policy(self, scenario):
+        self.start(scenario)
+        state = self.wait()
+        self.assertIn("権限・作業場所", state["phase"])
+        self.assertEqual(state["result"], "未確認")
+        self.assertFalse((self.project/"unexpected").exists())
+
+    def test_auto_review(self):
+        self.check_policy("reviewer")
+
+    def test_network(self):
+        self.check_policy("network")
+
+    def test_extra_roots(self):
+        self.check_policy("roots")
+
+    def probe(self, body):
+        self.cli.write_text("#!/usr/bin/env python3\n" + body)
+        env = dict(os.environ, DEVCHECK_PRIVATE_MARKER="private_marker")
+        return subprocess.run([sys.executable, "devcheck.py", "--diagnose-codex", str(self.cli)],
+                              env=env, capture_output=True, text=True, timeout=12)
+
+    def test_probe_only(self):
+        r = self.probe("""
+import json, os, sys
+assert os.environ["HOME"] == os.environ["CODEX_HOME"] == os.getcwd()
+assert "DEVCHECK_PRIVATE_MARKER" not in os.environ
+assert json.loads(input())["method"] == "initialize"
+print(json.dumps({"id":1, "result":{"userAgent":"private_marker"}}), flush=True)
+assert json.loads(input())["method"] == "initialized"
+assert sys.stdin.readline() == ""
+""")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("初期接続 OK", r.stdout)
+        self.assertNotIn("private_marker", r.stdout+r.stderr)
+
+    def test_probe_error(self):
+        r = self.probe("""input()
+print('{"id":1,"error":{"message":"private_marker"}}',flush=True)
+""")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("private_marker", r.stdout+r.stderr)
+
+    def test_probe_invalid(self):
+        r = self.probe("""input()
+print('{"id":true,"result":{"userAgent":"private_marker"}}',flush=True)
+""")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("private_marker", r.stdout+r.stderr)
 
     def test_failed(self):
         self.start("failed")
