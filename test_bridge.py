@@ -32,7 +32,7 @@ assert config["ephemeral"] and config["sandbox"] == "workspace-write"
 assert config["approvalPolicy"] == "on-request" and "model" not in config
 flag = Path("scenario").read_text()
 assert config["approvalsReviewer"] == "user"
-write(id=2, result={"thread": {"id": "a"}, "cwd": config["cwd"],
+write(id=2, result={"thread": {"id": "a", "ephemeral": True}, "cwd": config["cwd"],
     "approvalPolicy":"on-request", "approvalsReviewer":"auto_review" if flag=="reviewer" else "user",
     "sandbox":{"type":"workspaceWrite","networkAccess":flag=="network",
                "writableRoots":["/"] if flag=="roots" else []}})
@@ -162,10 +162,10 @@ class ServerFlow(unittest.TestCase):
     def test_extra_roots(self):
         self.check_policy("roots")
 
-    def probe(self, body):
+    def probe(self, body, option='--diagnose-codex'):
         self.cli.write_text("#!/usr/bin/env python3\n" + body)
         env = dict(os.environ, DEVCHECK_PRIVATE_MARKER="private_marker")
-        return subprocess.run([sys.executable, "devcheck.py", "--diagnose-codex", str(self.cli)],
+        return subprocess.run([sys.executable, "devcheck.py", option, str(self.cli)],
                               env=env, capture_output=True, text=True, timeout=12)
 
     def test_probe_only(self):
@@ -224,3 +224,94 @@ print('{"id":true,"result":{"userAgent":"private_marker"}}',flush=True)
         self.start("timeout")
         self.assertEqual(self.wait()["phase"], "時間上限")
         self.assertTrue((self.project/"interrupted").exists())
+
+    def thread_probe(self, mode):
+        body = "mode=" + repr(mode) + "\n" + r"""
+import os, json, sys
+from pathlib import Path
+def expect(method):
+    msg=json.loads(input())
+    assert msg["method"] == method
+    return msg
+def reply(msg, **result):
+    print(json.dumps(dict(id=msg["id"],result=result)),flush=True)
+assert Path(".git").is_dir()
+assert Path(os.environ["CODEX_HOME"]).resolve()!=Path.cwd()
+assert "DEVCHECK_PRIVATE_MARKER" not in os.environ
+reply(expect("initialize"),userAgent="private_marker")
+expect("initialized")
+msg=expect("thread/start")
+assert msg["params"]==dict(cwd=os.getcwd(),sandbox="workspace-write",
+    approvalPolicy="on-request",approvalsReviewer="user",ephemeral=True)
+if mode in ("socket","auth","version"):
+    message={"socket":"app-server socket directory must be a user-owned directory with mode 0700",
+             "auth":"authentication required","version":"unknown method"}[mode]
+    print(json.dumps(dict(id=msg["id"],error=dict(code=-32601 if mode=="version" else -32603,
+        message=message+" private_marker"))),flush=True)
+else:
+    reply(msg,thread=dict(id="sample",ephemeral=mode!="persistent"),
+        cwd=os.getcwd(),approvalPolicy="on-request",approvalsReviewer="user",
+        sandbox=dict(type="workspaceWrite",networkAccess=False,writableRoots=[]))
+    if mode!="persistent":
+        end=expect("thread/unsubscribe")
+        assert end["params"]==dict(threadId="sample")
+        reply(end,status="notSubscribed" if mode=="missing" else "unsubscribed")
+assert sys.stdin.readline()==""
+"""
+        r=self.probe(body,"--diagnose-thread")
+        self.assertNotIn("private_marker",r.stdout+r.stderr)
+        return r
+
+    def test_thread_probe(self):
+        r=self.thread_probe("ok")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn("thread/unsubscribe OK",r.stdout)
+
+    def test_thread_cancel(self):
+        self.cli.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+assert json.loads(input())["method"]=="initialize"
+print(json.dumps({"id":1,"result":{"userAgent":"test"}}),flush=True)
+assert json.loads(input())["method"]=="initialized"
+assert json.loads(input())["method"]=="thread/start"
+marker=Path(__file__).with_name("ready")
+marker.touch()
+if sys.stdin.readline()=="":
+    marker.with_name("closed").touch()
+""")
+        with subprocess.Popen([sys.executable,"devcheck.py","--diagnose-thread",str(self.cli)],
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as proc:
+            for _ in range(100):
+                if self.cli.with_name("ready").exists():
+                    break
+                time.sleep(.03)
+            proc.send_signal(dc.signal.SIGINT)
+            _,error=proc.communicate(timeout=6)
+            self.assertEqual(proc.returncode,130)
+            self.assertIn("中止",error)
+            self.assertTrue(self.cli.with_name("closed").exists())
+
+    def test_thread_diagnostics(self):
+        for mode,hint in [("auth","認証"),("socket","0700"),("version","未対応"),
+                          ("persistent","一時スレッド"),("missing","購読解除")]:
+            with self.subTest(mode=mode):
+                r=self.thread_probe(mode)
+                self.assertEqual(r.returncode,2)
+                self.assertIn(hint,r.stderr)
+                self.assertNotIn("診断 OK",r.stdout)
+
+
+@unittest.skipUnless(os.environ.get("DEVCHECK_REAL_CLI"), "opt-in real CLI, no turns")
+class RealCLI(unittest.TestCase):
+    def test_handshake(self):
+        self.check_cli("--diagnose-codex","初期接続 OK")
+
+    def test_thread(self):
+        self.check_cli("--diagnose-thread","一時スレッド診断 OK")
+
+    def check_cli(self, option, expected):
+        r=subprocess.run([sys.executable, "devcheck.py", option, os.environ["DEVCHECK_REAL_CLI"]],
+                         capture_output=True,text=True,timeout=30)
+        self.assertEqual(r.returncode,0,r.stderr.splitlines()[-1:] or "no result")
+        self.assertIn(expected,r.stdout)

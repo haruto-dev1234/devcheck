@@ -242,24 +242,32 @@ def main():
     p.add_argument("project",nargs="?")
     p.add_argument("--check",action="append",nargs=2,metavar=("CONDITION","COMMAND"))
     modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--diagnose-thread", metavar="CODEX",
+                       help="一時 Git でスレッド作成・権限・購読解除を確認（推論なし）")
     modes.add_argument("--diagnose-codex", metavar="CODEX",
                        help="隔離した一時ホームで初期接続のみ確認")
     modes.add_argument("--codex")
     modes.add_argument("--codex-server",metavar="CODEX")
     p.add_argument("--no-browser",action="store_true")
     a=p.parse_args()
-    if a.diagnose_codex:
-        path=Path(a.diagnose_codex)
+    if a.diagnose_codex or a.diagnose_thread:
+        path=Path(a.diagnose_codex or a.diagnose_thread)
         if a.project or a.check or not path.is_absolute() or path.name not in ("codex","codex.exe"):
             p.error("診断は公式 codex の絶対パスだけを指定してください")
         if not path.is_file() or not os.access(path,os.X_OK):
             p.error("CLI が見つからないか実行できません")
         try:
-            codex_bridge.diagnose(str(path))
+            codex_bridge.diagnose(str(path),check_thread=bool(a.diagnose_thread),
+                                  progress=lambda msg: print(msg,flush=True))
+        except KeyboardInterrupt:
+            p.exit(130,"診断を中止しました。作業依頼は送っていません。\n")
         except codex_bridge.BridgeError as e:
             p.error(str(e))
         except Exception:
             p.error("初期接続失敗 • CLI の版、実行権限と標準入出力を確認")
+        if a.diagnose_thread:
+            print("一時スレッド診断 OK • CLI 正常終了 • 認証・推論・編集は未確認")
+            return
         print("初期接続 OK • initialize 応答受信 / initialized 送信 • 認証・推論は未確認")
         return
     a.codex=a.codex or a.codex_server
