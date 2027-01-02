@@ -19,7 +19,7 @@ nav{margin-top:16px}#stop{color:#aa3333}#approval{border:2px solid #09866b}.test
 <article><div><div id="project"></div><h1 id="phase" aria-live="polite">接続中</h1></div><strong id="result"></strong></article>
 <div id="error" role="alert"></div>
 <main><div>
-<section><h2>検証項目　<small>各条件の判定は終了コード 0</small></h2><div id="rows"></div>
+<section><h2>検証項目　<small>unittest は件数も確認</small></h2><div id="rows"></div>
 <small>未確認 ｜ テスト対象外の機能・見た目・安全性。合格は表示したコマンドの実行時点のみ。</small></section>
 <section><h2>変更ファイルと差分　<small>Git / HEAD</small></h2><pre id="diff"></pre></section>
 </div><div>
@@ -60,7 +60,7 @@ async function send(op){
  $('history').textContent=s.history.join('\n')||'未実行'
  $('rows').replaceChildren(...s.rows.map(x=>{
  let box=document.createElement('div');box.className='test'
- for(const [tag,t] of [['b',x.name],['pre',x.cmd],['code',x.code===null?'未確認':(x.code?'失敗':'合格')+'　exit '+x.code+'　ログ分類 '+x.log]]){
+ for(const [tag,t] of [['b',x.name],['pre',x.cmd],['code',x.code===null?'未確認':x.status+'　'+x.basis+'　exit '+x.code+'　ログ分類 '+x.log]]){
  let el=document.createElement(tag);el.textContent=t;box.append(el)}
  return box}))
  }catch(e){$('error').textContent=e.message}

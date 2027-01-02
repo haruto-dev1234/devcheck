@@ -35,6 +35,33 @@ def excerpt(data):
     kinds=re.findall(rb'\b(?:AssertionError|SyntaxError|TypeError|ValueError|ImportError|FAILED|ERROR|FAIL|PASS|OK)\b',data)
     return " / ".join(x.decode() for x in kinds[-6:]) or "抽出対象なし"
 
+def evidence(argv,code,data):
+    """Trust only the final standard unittest summary for direct Python invocations."""
+    python=re.fullmatch(r"(?:pythonw?|py)(?:\d+(?:\.\d+)*)?(?:\.exe)?",Path(argv[0]).name.lower())
+    args=argv[1:]
+    while args and re.fullmatch(r"-(?:[BEIsSuqOP]+|3(?:\.\d+)?)",args[0]):
+        args=args[1:]
+    if not python or args[:2]!=["-m","unittest"]:
+        return ("失敗" if code else "合格"),"終了コードのみ確認"
+    match=re.search(rb"(?m)^Ran ([0-9]{1,9}) tests? in [0-9.]+s\n\n(OK|FAILED|NO TESTS RAN)(?: \(([^()\n]*)\))?\Z",
+                    data.replace(b"\r\n",b"\n").rstrip())
+    if not match:
+        return ("失敗" if code else "未確認"),"unittest 件数不明"
+    count=int(match[1])
+    label=f"unittest 件数確認 {count}件"
+    if count==0 and match[2] in (b"OK",b"NO TESTS RAN") and code in (0,5):
+        return "未確認",label+" • 検出対象を確認"
+    if code or match[2]==b"FAILED":
+        return "失敗",label
+    skipped=re.search(rb"\bskipped=(\d{1,9})\b",match[3] or b"")
+    if skipped:
+        n=int(skipped[1])
+        label+=f"（スキップ {n}件）"
+        if n>=count:
+            return "未確認",label
+    return ("合格" if count and match[2]==b"OK" else "未確認"),label
+
+
 def execute(argv,root,stop,deadline,interactive=False):
     kw=dict(cwd=root,start_new_session=(os.name!="nt" and not interactive))
     if not interactive:
@@ -66,7 +93,7 @@ def execute(argv,root,stop,deadline,interactive=False):
     if not interactive:
         reader.join(.3)
         if not reader.is_alive(): proc.stdout.close()
-    return proc.returncode,excerpt(bytes(tail))
+    return proc.returncode,excerpt(bytes(tail)),evidence(argv,proc.returncode,bytes(tail))
 
 class Session:
     def __init__(self,root,checks,mode="manual",codex=None):
@@ -137,18 +164,21 @@ class Session:
                         return finish("検証中に変更あり • 次のコマンドを中止")
                     guard()
                     finish(f"検証 {i+1} / {len(rows)}")
-                    code,log=execute(argv,self.root,self.stop,deadline)
+                    code,log,(status,basis)=execute(argv,self.root,self.stop,deadline)
                     rows=[*rows]
-                    rows[i]=dict(rows[i],code=code,log=log)
+                    rows[i]=dict(rows[i],code=code,log=log,status=status,basis=basis)
                     self.put(rows=rows)
                 diff,after=snapshot(self.root)
                 guard()
-                failed=[f"#{i+1} exit {r['code']} {r['log']}" for i,r in enumerate(rows) if r["code"]]
-                result="失敗" if failed else "合格"
+                failed=[f"#{i+1} exit {r['code']} {r['log']}" for i,r in enumerate(rows) if r["status"]=="失敗"]
+                unknown=any(r["status"]=="未確認" for r in rows)
+                result="失敗" if failed else "未確認" if unknown else "合格"
                 if before!=after: result="未確認"
                 entry=f"検証 {count+1}　{result}　"+", ".join(str(r["code"]) for r in rows)
+                entry+="　"+" / ".join(r["basis"] for r in rows)
                 self.put(diff=diff,result=result,history=self.state["history"]+[entry])
                 if before!=after: return finish("検証中に変更あり • 再確認")
+                if unknown: return finish("未確認の項目あり • テストの検出先・集計を確認")
                 if not limit: return finish("検証終了")
                 if not after: return finish("Git 状態不明 • 連携停止")
                 if fixing and failed: return finish("修正後も失敗 • 停止")
@@ -178,7 +208,7 @@ class Session:
                 elif self.mode=="server":
                     codex_bridge.run_turn(self.codex,self.root,prompt,guard,progress)
                 elif self.mode=="codex":
-                    code,_=execute([self.codex,"--sandbox","workspace-write","--ask-for-approval","on-request",prompt],self.root,self.stop,deadline,True)
+                    code,_,_=execute([self.codex,"--sandbox","workspace-write","--ask-for-approval","on-request",prompt],self.root,self.stop,deadline,True)
                     if code: return finish(f"Codex 終了 {code} • 停止")
                 guard()
                 changes,current=snapshot(self.root)

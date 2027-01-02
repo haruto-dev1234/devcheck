@@ -117,4 +117,56 @@ class Tests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as err:
                 urllib.request.urlopen(urllib.request.Request(base+"api",b'{}',header))
             self.assertEqual(err.exception.code,403)
+
+class Counts(unittest.TestCase):
+    def check_cli(self, files, expected, detail, args="-m unittest"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            dc.demo(root)
+            for name,body in files.items():
+                (root/name).write_text(body)
+            command=dc.shlex.join([sys.executable,"-B",*dc.shlex.split(args)])
+            with dc.sp.Popen([sys.executable,"devcheck.py",tmp,"--no-browser","--check","sample",command],
+                             stdout=dc.sp.PIPE,text=True) as proc:
+                try:
+                    base,key=proc.stdout.readline().strip().split("#")
+                    for i in range(100):
+                        data=dc.json.dumps(dict(op="state" if i else "loop",tasks="next",limit=1,seconds=15)).encode()
+                        req=urllib.request.Request(base+"api",data,{"Origin":base[:-1],"X-Dev":key})
+                        with urllib.request.urlopen(req,timeout=3) as resp:
+                            state=dc.json.load(resp)
+                        if state["ticket"] or not state["busy"]: break
+                        time.sleep(.05)
+                    self.assertEqual(state["result"],expected,state["phase"])
+                    self.assertIn(detail,state["rows"][0]["basis"])
+                    self.assertIn(detail,state["history"][0])
+                    self.assertEqual(bool(state["ticket"]),expected!="未確認")
+                    if expected=="未確認":
+                        self.assertFalse(state["busy"])
+                    else:
+                        self.assertIn("next" if expected=="合格" else "失敗だけ",state["prompt"])
+                finally:
+                    if sys.platform=="win32": proc.terminate()
+                    else: proc.send_signal(dc.signal.SIGINT)
+                    proc.wait(timeout=6)
+
+    def test_empty(self):
+        self.check_cli({},"未確認","0件")
+
+    def test_zero_exit_ok(self):
+        self.check_cli({"unittest.py":r'print("Ran 0 tests in 0.000s\n\nOK")'},"未確認","0件")
+
+    def test_missing_summary(self):
+        self.check_cli({"unittest.py":'print("OK")'},"未確認","件数不明")
+
+    def test_runner(self):
+        for line,status,detail in [("pass","合格","1件"),("self.fail()","失敗","1件"),
+                                   ("self.skipTest('demo')","未確認","スキップ 1件")]:
+            with self.subTest(line=line):
+                self.check_cli({"test_value.py":"import unittest\nclass T(unittest.TestCase):\n def test_one(self): "+line},status,detail)
+
+    def test_generic(self):
+        self.check_cli({".gitignore":"__pycache__/"}, "合格","終了コードのみ確認","-m compileall -q value.py")
+        self.check_cli({"other.py":r'print("Ran 0 tests in 0.000s\n\nOK")'},"合格","終了コードのみ確認","other.py")
+
 if __name__=="__main__": unittest.main()
