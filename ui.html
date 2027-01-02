@@ -15,11 +15,11 @@ button,input,textarea{font:inherit;padding:9px 12px;border:1px solid #ccd5df;bor
 nav{margin-top:16px}#stop{color:#aa3333}#approval{border:2px solid #09866b}.test{border-top:1px solid #dde4ec;padding:14px 0}
 #error{color:#a21c30}#project{overflow-wrap:anywhere} @media(max-width:760px){main{display:block}body{padding:13px}}
 </style>
-<header><div class="brand"><b>✓</b>DevCheck　<small>HARU LAB　/　β 0.1.0</small></div><div id="mode"></div></header>
+<header><div class="brand"><b>✓</b>DevCheck　<small>HARU LAB　/　β 0.2.0</small></div><div id="mode"></div></header>
 <article><div><div id="project"></div><h1 id="phase" aria-live="polite">接続中</h1></div><strong id="result"></strong></article>
 <div id="error" role="alert"></div>
 <main><div>
-<section><h2>検証項目　<small>各条件の判定は終了コード 0</small></h2><div id="rows"></div>
+<section><h2>検証項目　<small>unittest は件数も確認</small></h2><div id="rows"></div>
 <small>未確認 ｜ テスト対象外の機能・見た目・安全性。合格は表示したコマンドの実行時点のみ。</small></section>
 <section><h2>変更ファイルと差分　<small>Git / HEAD</small></h2><pre id="diff"></pre></section>
 </div><div>
@@ -43,8 +43,8 @@ async function send(op){
  if(op!=='state')$('error').textContent=''
  for(const id of ['phase','result','project','diff'])$(id).textContent=s[id]
  $('result').dataset.r=s.result
- const demo=s.mode==='demo',manual=s.mode==='manual'
- $('mode').textContent=demo?'● デモ ｜ 模擬修正・実テスト':manual?'● 手動 ｜ Claude Code / Codex':'● Codex ｜ 対話モード'
+ const demo=s.mode==='demo',manual=s.mode==='manual',server=s.mode==='server',review=s.phase==='再検証の承認待ち'
+ $('mode').textContent=demo?'● デモ ｜ 模擬修正・実テスト':manual?'● 手動 ｜ Claude Code / Codex':server?'● Codex ｜ app-server':'● Codex ｜ 対話モード'
  if(first&&demo)$('tasks').value='倍の値も確認'
  first=false
  $('help').textContent=demo?'一時フォルダで失敗→修正→次作業を体験。外部AI通信なし。':'信頼できるコード限定。実行は端末と同じ権限です。依頼に機密情報を含めないでください。'
@@ -54,13 +54,13 @@ async function send(op){
  $('approval').hidden=!s.ticket
  if(ticket!==s.ticket)$('prompt').textContent=s.prompt
  ticket=s.ticket
- $('hint').textContent=manual?'上の文を自分で公式 CLI に貼り付け、作業完了後に再検証。料金と送信内容を確認してください。':demo?'模擬処理がサンプルだけを編集します。':'外部送信・課金の可能性があります。端末で操作し、作業後に Codex を終了してください。'
- $('approve').textContent=manual?'作業完了・再検証':demo?'模擬作業を承認':'料金・送信に同意し起動'
+ $('hint').textContent=review?'変更が不明なら停止してください。':server?'公式CLIで1回だけ依頼。外部送信・課金の可能性があります。追加権限要求で停止します。':manual?'上の文を自分で公式 CLI に貼り付け、作業完了後に再検証。料金と送信内容を確認してください。':demo?'模擬処理がサンプルだけを編集します。':'外部送信・課金の可能性があります。端末で操作し、作業後に Codex を終了してください。'
+ $('approve').textContent=review?'差分を確認して再検証':manual?'作業完了・再検証':demo?'模擬作業を承認':'料金・送信に同意し起動'
  $('count').textContent='依頼 '+s.count+' 件'
  $('history').textContent=s.history.join('\n')||'未実行'
  $('rows').replaceChildren(...s.rows.map(x=>{
  let box=document.createElement('div');box.className='test'
- for(const [tag,t] of [['b',x.name],['pre',x.cmd],['code',x.code===null?'未確認':(x.code?'失敗':'合格')+'　exit '+x.code+'　ログ分類 '+x.log]]){
+ for(const [tag,t] of [['b',x.name],['pre',x.cmd],['code',x.code===null?'未確認':x.status+'　'+x.basis+'　exit '+x.code+'　ログ分類 '+x.log]]){
  let el=document.createElement(tag);el.textContent=t;box.append(el)}
  return box}))
  }catch(e){$('error').textContent=e.message}
